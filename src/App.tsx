@@ -4442,7 +4442,14 @@ function RequestLogsScreen({
             >
               ‹
             </Button>
-            <b>{logs?.page ?? 1}</b>
+            <span
+              aria-label={`第 ${logs?.page ?? 1} 页，共 ${logs?.total_pages ?? 1} 页`}
+              className="table-page-status"
+              role="status"
+            >
+              <b>{logs?.page ?? 1}</b>
+              <span>/ {logs?.total_pages ?? 1} 页</span>
+            </span>
             <Button
               aria-label="下一页"
               className="ghost small"

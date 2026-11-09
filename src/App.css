@@ -2152,6 +2152,15 @@ pre {
   border-radius: 5px;
   font-weight: 500;
 }
+.table-page-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 /* Skill library. */
 .skill-client-grid {
