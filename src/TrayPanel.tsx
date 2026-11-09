@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
-  ArrowRightLeft,
   Blocks,
   Code2,
   ExternalLink,
@@ -153,7 +152,14 @@ export default function TrayPanel() {
     >
       <header className="tray-panel-header">
         <span className="tray-brand-mark">
-          <ArrowRightLeft size={18} aria-hidden="true" />
+          <img
+            src={
+              new URL("../src-tauri/icons/tray/color@2x.png", import.meta.url)
+                .href
+            }
+            alt=""
+            aria-hidden="true"
+          />
         </span>
         <div className="tray-brand">
           <strong>XXSwitch</strong>

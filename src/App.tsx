@@ -10,6 +10,7 @@ import {
   requestModelLabel,
 } from "./modelLabels";
 import { UsageName } from "./components/UsageName";
+import { RouteResult } from "./components/RouteResult";
 import {
   Activity,
   ArrowUpRight,
@@ -4410,13 +4411,10 @@ function RequestLogsScreen({
                 <Tooltip content={formatTimingDetails(log)}>
                   <b>{formatDuration(log.total_ms)}</b>
                 </Tooltip>
-                <Tooltip content={log.route_result}>
-                  <span
-                    className={`route-result ${routeResultTone(log.route_result)}`}
-                  >
-                    {log.route_result}
-                  </span>
-                </Tooltip>
+                <RouteResult
+                  log={log}
+                  className={`route-result ${routeResultTone(log.route_result)}`}
+                />
               </div>
             );
           })}
@@ -4748,7 +4746,9 @@ function RequestLogDialog({
           <dl className="request-route-details">
             <div>
               <dt>路由结果</dt>
-              <dd>{log.route_result}</dd>
+              <dd>
+                <RouteResult log={log} />
+              </dd>
             </div>
             <div>
               <dt>上游链路</dt>

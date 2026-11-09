@@ -16,8 +16,8 @@
 | 平台    | 图标                                         | 打开面板                                              | 窗口处理                                                                        |
 | ------- | -------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
 | macOS   | 18pt 单色模板，36px RGBA 提供 2× 图像        | 左键 / 右键均直接在所点状态栏图标下方展开，无系统菜单 | 可接收键盘的非激活式 NSPanel，不成为主窗口；加入全屏空间，避开菜单栏与 Dock     |
-| Windows | 64px 绿色图标，由系统按 DPI 缩放             | 左键 / 右键均直接打开面板，无系统菜单                 | 按任务栏所在边缘和目标显示器缩放定位，不进入任务栏                              |
-| Linux   | 彩色图标，依赖桌面的 AppIndicator / 托盘支持 | 原生菜单的“打开快捷面板”                              | Tauri 不提供 Linux 托盘点击事件；X11 尝试工作区定位，Wayland 允许合成器选择位置 |
+| Windows | 64px App 主体彩色图标，由系统按 DPI 缩放             | 左键 / 右键均直接打开面板，无系统菜单                 | 按任务栏所在边缘和目标显示器缩放定位，不进入任务栏                              |
+| Linux   | App 主体彩色图标，依赖桌面的 AppIndicator / 托盘支持 | 原生菜单的“打开快捷面板”                              | Tauri 不提供 Linux 托盘点击事件；X11 尝试工作区定位，Wayland 允许合成器选择位置 |
 
 macOS / Windows 不绑定原生菜单，并明确关闭托盘右键菜单的默认行为。左右键共用同一个处理入口，仅在松开时触发一次；同屏再次点击收起，关闭按钮和 Escape 仍可收起。Linux 因 Tauri 不提供托盘点击事件，保留原生菜单中的“打开快捷面板”入口。
 
@@ -27,7 +27,7 @@ macOS 直接从 `NSStatusBarButton` 获取屏幕矩形，使用 `NSScreen.frame`
 
 Windows / Linux 延用各平台的无标题栏托盘浮层，按物理工作区、目标显示器比例和图标位置定位，覆盖四侧任务栏。Windows 通过显示器全尺寸与工作区的差值识别任务栏边缘，隐藏图标折叠区中的图标仍按任务栏方向展开，不再回退到屏幕右上角；优先用图标矩形中心选择目标显示器，缺失矩形时使用点击点。先移动到目标屏再按其 DPI 设置尺寸，并补偿 Windows 不可见窗口边框以对齐可见内容。可用空间不足时选择空间较大的一侧并限制尺寸。Wayland 拒绝绝对定位时交给合成器处理，并保留关闭按钮与菜单入口。
 
-图标遵循 Apple 的[菜单栏设计](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar)与[模板图像](https://developer.apple.com/documentation/appkit/nsimage/istemplate)规则：macOS 素材只有黑色与透明通道，不绘制彩色底块，不自行决定明暗 tint。Tauri 以 template 模式交给 AppKit。箭头表达切换语义，使用 XXSwitch 自有图形；Windows / Linux 保留绿色底块以兼容不同托盘背景。
+图标遵循 Apple 的[菜单栏设计](https://developer.apple.com/design/human-interface-guidelines/the-menu-bar)与[模板图像](https://developer.apple.com/documentation/appkit/nsimage/istemplate)规则：macOS 素材只有黑色与透明通道，不绘制彩色底块，不自行决定明暗 tint。Tauri 以 template 模式交给 AppKit。采用 App icon 的 C 形外轮廓、中心方块和右侧分段图形，小尺寸适当加宽透明间隙，保持主体辨识度。Windows / Linux 保留同形状的藏青、绿色和紫色，并加浅色底块以兼容深色任务栏。快捷面板同步使用该品牌图形。
 
 `scripts/generate-tray-icons.swift` 可在 macOS 重新生成 SVG、1× / 2× PNG 与内嵌 RGBA。生成产物随源码提交，Windows / Linux 编译不依赖 Swift。平台能力依据 [Tauri 系统托盘文档](https://v2.tauri.app/learn/system-tray/)。
 
