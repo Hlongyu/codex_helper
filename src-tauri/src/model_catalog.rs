@@ -97,8 +97,8 @@ pub fn load(path: &Path) -> Result<Catalog, String> {
     }
 }
 
-pub async fn download(url: &str) -> Result<Vec<u8>, String> {
-    let client = reqwest::Client::builder()
+pub async fn download(url: &str, system_proxy: bool) -> Result<Vec<u8>, String> {
+    let client = super::http_client_builder(system_proxy)
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .build()

@@ -8,6 +8,7 @@ const COMMON_FIELDS: &[&str] = &[
     "id",
     "name",
     "enabled",
+    "proxy_mode",
     "fusion_enabled",
     "auto_disable_override",
     "auto_disable_enabled",
@@ -376,9 +377,9 @@ struct Remote {
 }
 
 impl WebDav {
-    fn new(config: &SyncConfig) -> Result<Self, String> {
+    fn new(config: &SyncConfig, system_proxy: bool) -> Result<Self, String> {
         let (directories, file) = target_urls(config)?;
-        let client = reqwest::Client::builder()
+        let client = http_client_builder(system_proxy)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(45))
             .redirect(reqwest::redirect::Policy::none())
@@ -586,7 +587,7 @@ pub(crate) async fn save_provider_sync(draft: SyncDraft) -> Result<SyncView, Str
 #[tauri::command]
 pub(crate) async fn test_provider_sync() -> Result<String, String> {
     let _lock = SYNC_LOCK.lock().await;
-    let dav = WebDav::new(&read_config()?)?;
+    let dav = WebDav::new(&read_config()?, read_local()?.router.system_proxy_enabled)?;
     // PROPFIND verifies authentication without uploading provider keys or creating files.
     let mut url = reqwest::Url::parse(&dav.config.url).map_err(|_| "WebDAV 地址无效")?;
     url.path_segments_mut()
@@ -609,7 +610,9 @@ pub(crate) async fn test_provider_sync() -> Result<String, String> {
 #[tauri::command]
 pub(crate) async fn preview_provider_sync() -> Result<PreviewView, String> {
     let _lock = SYNC_LOCK.lock().await;
-    let remote = WebDav::new(&read_config()?)?.get().await?;
+    let remote = WebDav::new(&read_config()?, read_local()?.router.system_proxy_enabled)?
+        .get()
+        .await?;
     let local = Snapshot::from_state(&read_local()?)?;
     let token = random_router_token();
     let remote_hash = remote.as_ref().map(|r| r.snapshot.hash());
@@ -638,7 +641,7 @@ pub(crate) async fn preview_provider_sync() -> Result<PreviewView, String> {
 pub(crate) async fn upload_provider_sync(token: String) -> Result<SyncView, String> {
     let _lock = SYNC_LOCK.lock().await;
     let mut config = read_config()?;
-    let dav = WebDav::new(&config)?;
+    let dav = WebDav::new(&config, read_local()?.router.system_proxy_enabled)?;
     let remote = dav.get().await?;
     let local = Snapshot::from_state(&read_local()?)?;
     check_preview(&token, &local, remote.as_ref())?;
@@ -655,7 +658,7 @@ pub(crate) async fn upload_provider_sync(token: String) -> Result<SyncView, Stri
 pub(crate) async fn download_provider_sync(token: String) -> Result<SyncView, String> {
     let _lock = SYNC_LOCK.lock().await;
     let mut config = read_config()?;
-    let remote = WebDav::new(&config)?
+    let remote = WebDav::new(&config, read_local()?.router.system_proxy_enabled)?
         .get()
         .await?
         .ok_or("远端没有供应商快照")?;
@@ -721,11 +724,12 @@ pub(super) fn start_auto_upload() {
 }
 
 async fn auto_upload(config: &mut SyncConfig) -> Result<(), String> {
-    let local = Snapshot::from_state(&read_local()?)?;
+    let state = read_local()?;
+    let local = Snapshot::from_state(&state)?;
     if config.last_local_hash.as_ref() == Some(&local.hash()) {
         return Ok(());
     }
-    let dav = WebDav::new(config)?;
+    let dav = WebDav::new(config, state.router.system_proxy_enabled)?;
     let remote = dav.get().await?;
     if remote
         .as_ref()
@@ -1046,7 +1050,7 @@ mod tests {
             password: "test-password".into(),
             ..Default::default()
         };
-        let mut dav = WebDav::new(&config).unwrap();
+        let mut dav = WebDav::new(&config, false).unwrap();
         // Tests must not depend on the host's system proxy.
         dav.client = reqwest::Client::builder().no_proxy().build().unwrap();
         let original = Snapshot::from_state(&fixture()).unwrap();

@@ -54,6 +54,7 @@ import type {
   JsonValue,
   BalanceQueryType,
   NewApiBalanceTarget,
+  ProxyMode,
   ProviderWireApi,
   ProviderServiceTier,
   AutoDisableResetPeriod,
@@ -125,6 +126,7 @@ function defaultBalanceQuery(endpoint = ""): BalanceQueryConfig {
 function defaultRouterConfig(): RouterConfig {
   return {
     enabled: false,
+    system_proxy_enabled: false,
     debug_mode: false,
     force_disable_openai_auth: false,
     remote_compaction_enabled: false,
@@ -962,6 +964,7 @@ function App() {
   const [providerEnabled, setProviderEnabled] = useState(true);
   const [capabilityBusy, setCapabilityBusy] = useState(false);
   const [capabilityMessage, setCapabilityMessage] = useState("");
+  const [proxyMode, setProxyMode] = useState<ProxyMode>("inherit");
   const [fusionEnabled, setFusionEnabled] = useState(false);
   const [modelListCleared, setModelListCleared] = useState(false);
   const [providerEnabledDirty, setProviderEnabledDirty] = useState(false);
@@ -1312,6 +1315,7 @@ function App() {
     setProviderApiKeyDirty(false);
     setProviderEnabled((summary?.status ?? targetFull.status) === "enabled");
     setProviderEnabledDirty(false);
+    setProxyMode(targetFull.proxy_mode ?? "inherit");
     setFusionEnabled(targetFull.fusion_enabled ?? false);
     setModelListCleared(false);
     setProviderAutoDisableResetPeriod(
@@ -1392,6 +1396,7 @@ function App() {
     setProviderApiKeyDirty(false);
     setProviderEnabled((summary?.status ?? targetFull.status) === "enabled");
     setProviderEnabledDirty(false);
+    setProxyMode(targetFull.proxy_mode ?? "inherit");
     setFusionEnabled(targetFull.fusion_enabled ?? false);
     setModelListCleared(false);
     setProviderAutoDisableResetPeriod(
@@ -1546,6 +1551,7 @@ function App() {
         provider_id: editingId,
         provider_name: providerName,
         config_toml: "",
+        proxy_mode: proxyMode,
         base_url: providerBaseUrl,
         wire_api: providerWireApi,
         supports_websockets:
@@ -1603,6 +1609,7 @@ function App() {
         auto_disable_override: providerAutoDisableOverride,
         auto_disable_enabled: providerAutoDisableEnabled,
         auto_disable_failure_threshold: providerAutoDisableFailureThreshold,
+        proxy_mode: proxyMode,
         base_url: providerBaseUrl,
         connection_test_model: providerTestModel,
         allowed_models: allowedModels,
@@ -1656,6 +1663,7 @@ function App() {
       };
       const payload: Record<string, unknown> = {
         provider_id: editingId,
+        proxy_mode: proxyMode,
         base_url: providerBaseUrl,
         balance_query: nextBalance,
       };
@@ -1683,6 +1691,7 @@ function App() {
     await run(async () => {
       const payload: Record<string, unknown> = {
         provider_id: editingId,
+        proxy_mode: proxyMode,
         base_url: providerBaseUrl,
         api_key: null,
         balance_query: {
@@ -1715,6 +1724,7 @@ function App() {
     await run(async () => {
       const payload: Record<string, unknown> = {
         provider_id: editingId,
+        proxy_mode: proxyMode,
         base_url: providerBaseUrl,
         api_key: null,
       };
@@ -2684,6 +2694,8 @@ function App() {
             setProviderModels([]);
             setModelListCleared(true);
           }}
+          proxyMode={proxyMode}
+          setProxyMode={setProxyMode}
           fusionEnabled={fusionEnabled}
           setFusionEnabled={setFusionEnabled}
           allowedModels={allowedModels}
@@ -2766,6 +2778,8 @@ function App() {
             setProviderModels([]);
             setModelListCleared(true);
           }}
+          proxyMode={proxyMode}
+          setProxyMode={setProxyMode}
           fusionEnabled={fusionEnabled}
           setFusionEnabled={setFusionEnabled}
           allowedModels={allowedModels}
@@ -3123,6 +3137,20 @@ function LocalProxySettings({
         </label>
       ) : null}
 
+      <div className="route-toggle-line">
+        <div>
+          <strong>使用系统代理</strong>
+          <p>供应商默认跟随此设置。应用更新、模型能力更新和 WebDAV 同步也使用此设置。</p>
+        </div>
+        <Toggle
+          label="使用系统代理"
+          checked={routerDraft.system_proxy_enabled}
+          disabled={busy}
+          onChange={(system_proxy_enabled) =>
+            setRouterDraft({ ...routerDraft, system_proxy_enabled })
+          }
+        />
+      </div>
       <div className="route-toggle-line debug-mode-toggle">
         <div>
           <strong>以未压缩 JSON 转发</strong>
@@ -5907,6 +5935,22 @@ function AutoDisableResetFields(props: {
   );
 }
 
+function ProviderProxyField({ value, onChange }: {
+  value: ProxyMode;
+  onChange: (mode: ProxyMode) => void;
+}) {
+  return (
+    <label className="field">
+      <span>供应商代理</span>
+      <Select value={value} onValueChange={(mode) => onChange(mode as ProxyMode)}>
+        <SelectOption value="inherit">跟随全局设置</SelectOption>
+        <SelectOption value="system">使用系统代理</SelectOption>
+        <SelectOption value="direct">直连</SelectOption>
+      </Select>
+    </label>
+  );
+}
+
 function AutoDisablePolicyFields(props: {
   override: boolean;
   enabled: boolean;
@@ -5997,6 +6041,8 @@ function ProviderEditor(props: {
   error: string;
   modelListCleared: boolean;
   onClearModels: () => void;
+  proxyMode: ProxyMode;
+  setProxyMode: (mode: ProxyMode) => void;
   fusionEnabled: boolean;
   setFusionEnabled: (enabled: boolean) => void;
   allowedModels: string[];
@@ -6056,6 +6102,8 @@ function ProviderEditor(props: {
     error,
     modelListCleared,
     onClearModels,
+    proxyMode,
+    setProxyMode,
     fusionEnabled,
     setFusionEnabled,
     allowedModels,
@@ -6302,6 +6350,7 @@ function ProviderEditor(props: {
                 需重启以刷新列表。
               </small>
             </label>
+            <ProviderProxyField value={proxyMode} onChange={setProxyMode} />
             <AutoDisablePolicyFields
               override={providerAutoDisableOverride}
               enabled={providerAutoDisableEnabled}
@@ -6789,6 +6838,8 @@ function ClaudeProviderEditor(props: {
   error: string;
   modelListCleared: boolean;
   onClearModels: () => void;
+  proxyMode: ProxyMode;
+  setProxyMode: (mode: ProxyMode) => void;
   fusionEnabled: boolean;
   setFusionEnabled: (enabled: boolean) => void;
   allowedModels: string[];
@@ -6831,6 +6882,8 @@ function ClaudeProviderEditor(props: {
     error,
     modelListCleared,
     onClearModels,
+    proxyMode,
+    setProxyMode,
     fusionEnabled,
     setFusionEnabled,
     allowedModels,
@@ -6983,6 +7036,7 @@ function ClaudeProviderEditor(props: {
             选定的模型将显示供应商名称，并仅发往此供应商。普通模型请求不会使用此供应商。请在模型配置中选择要发布的模型。
           </small>
         </label>
+        <ProviderProxyField value={proxyMode} onChange={setProxyMode} />
         <AutoDisablePolicyFields
           override={providerAutoDisableOverride}
           enabled={providerAutoDisableEnabled}

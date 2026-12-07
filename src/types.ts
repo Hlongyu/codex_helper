@@ -9,6 +9,7 @@ export type JsonValue =
 export type BalanceQueryType = "disabled" | "new_api" | "sub2_api" | "ai_gate";
 export type NewApiBalanceTarget = "token_quota" | "account_balance";
 export type BalanceAuthMode = "provider_token" | "separate_token";
+export type ProxyMode = "inherit" | "system" | "direct";
 export type ProviderWireApi = "responses" | "chat_completions";
 export type ProviderServiceTier = "" | "priority" | "ultrafast";
 export type ProviderStatus = "enabled" | "disabled" | "auto_disabled";
@@ -53,6 +54,7 @@ export type ModelMapping = {
 
 export type RouterConfig = {
   enabled: boolean;
+  system_proxy_enabled: boolean;
   debug_mode: boolean;
   force_disable_openai_auth: boolean;
   remote_compaction_enabled: boolean;
@@ -169,6 +171,7 @@ export type ProviderConfig = {
   name: string;
   status: ProviderStatus;
   enabled: boolean;
+  proxy_mode?: ProxyMode;
   fusion_enabled: boolean;
   auto_disable_override: boolean;
   auto_disable_enabled: boolean;
@@ -199,6 +202,7 @@ export type ClaudeProviderConfig = {
   name: string;
   status: ProviderStatus;
   enabled: boolean;
+  proxy_mode?: ProxyMode;
   fusion_enabled: boolean;
   auto_disable_override: boolean;
   auto_disable_enabled: boolean;

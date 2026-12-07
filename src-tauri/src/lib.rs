@@ -98,6 +98,38 @@ const GITHUB_RELEASE_DOWNLOAD_PREFIX: &str =
 #[cfg(target_os = "macos")]
 const MACOS_BUNDLE_IDENTIFIER: &str = "com.local.xxswitch";
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ProxyMode {
+    #[default]
+    Inherit,
+    System,
+    Direct,
+}
+
+impl ProxyMode {
+    fn is_inherit(&self) -> bool {
+        matches!(self, Self::Inherit)
+    }
+
+    fn enabled(self, global: bool) -> bool {
+        match self {
+            Self::Inherit => global,
+            Self::System => true,
+            Self::Direct => false,
+        }
+    }
+}
+
+fn http_client_builder(system_proxy: bool) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    if system_proxy {
+        builder
+    } else {
+        builder.no_proxy()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ProviderConfig {
     id: String,
@@ -105,6 +137,8 @@ struct ProviderConfig {
     #[serde(default)]
     status: ProviderStatus,
     enabled: bool,
+    #[serde(default, skip_serializing_if = "ProxyMode::is_inherit")]
+    proxy_mode: ProxyMode,
     #[serde(default)]
     fusion_enabled: bool,
     #[serde(default)]
@@ -159,6 +193,8 @@ struct ClaudeProviderConfig {
     #[serde(default)]
     status: ProviderStatus,
     enabled: bool,
+    #[serde(default, skip_serializing_if = "ProxyMode::is_inherit")]
+    proxy_mode: ProxyMode,
     #[serde(default)]
     fusion_enabled: bool,
     #[serde(default)]
@@ -361,6 +397,8 @@ struct ConnectionStatus {
 struct RouterConfig {
     #[serde(default)]
     enabled: bool,
+    #[serde(default)]
+    system_proxy_enabled: bool,
     #[serde(default)]
     debug_mode: bool,
     #[serde(default)]
@@ -566,6 +604,7 @@ impl Default for RouterConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            system_proxy_enabled: false,
             debug_mode: false,
             force_disable_openai_auth: false,
             remote_compaction_enabled: false,
@@ -845,6 +884,7 @@ struct SaveProviderPayload {
     balance_query: Option<BalanceQueryConfig>,
     balance_status: Option<BalanceStatus>,
     connection_test_model: Option<String>,
+    proxy_mode: Option<ProxyMode>,
     fusion_enabled: Option<bool>,
     auto_disable_override: Option<bool>,
     auto_disable_enabled: Option<bool>,
@@ -876,6 +916,7 @@ struct SaveClaudeProviderPayload {
     base_url: Option<String>,
     api_key: Option<String>,
     connection_test_model: Option<String>,
+    proxy_mode: Option<ProxyMode>,
     fusion_enabled: Option<bool>,
     auto_disable_override: Option<bool>,
     auto_disable_enabled: Option<bool>,
@@ -947,6 +988,8 @@ struct SaveBasePayload {
 struct SaveRouterPayload {
     enabled: bool,
     #[serde(default)]
+    system_proxy_enabled: bool,
+    #[serde(default)]
     debug_mode: bool,
     #[serde(default)]
     force_disable_openai_auth: bool,
@@ -989,6 +1032,7 @@ struct SaveRouterPayload {
 
 #[derive(Debug, Deserialize)]
 struct QueryBalancePayload {
+    proxy_mode: Option<ProxyMode>,
     provider_id: String,
     balance_query: Option<BalanceQueryConfig>,
     base_url: Option<String>,
@@ -997,6 +1041,7 @@ struct QueryBalancePayload {
 
 #[derive(Debug, Deserialize)]
 struct TestProviderConnectionPayload {
+    proxy_mode: Option<ProxyMode>,
     provider_id: String,
     base_url: Option<String>,
     api_key: Option<String>,
@@ -1015,6 +1060,7 @@ struct TestProviderLatencyPayload {
 
 #[derive(Debug, Deserialize)]
 struct LoadProviderModelsPayload {
+    proxy_mode: Option<ProxyMode>,
     provider_id: String,
     base_url: Option<String>,
     api_key: Option<String>,
@@ -1075,7 +1121,8 @@ struct ProxyState {
 
 #[derive(Clone)]
 struct UpstreamClient {
-    client: reqwest::Client,
+    direct: reqwest::Client,
+    system: reqwest::Client,
     response_header_timeout_secs: u64,
 }
 
@@ -1084,6 +1131,16 @@ struct RouterTimeouts {
     connect_secs: u64,
     response_header_secs: u64,
     stream_idle_secs: u64,
+}
+
+impl UpstreamClient {
+    fn select(&self, mode: ProxyMode, router: &RouterConfig) -> &reqwest::Client {
+        if mode.enabled(router.system_proxy_enabled) {
+            &self.system
+        } else {
+            &self.direct
+        }
+    }
 }
 
 impl RouterTimeouts {
@@ -4008,7 +4065,7 @@ fn update_asset_for_platform<'a>(
 }
 
 fn github_release_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    http_client_builder(load_state_file()?.router.system_proxy_enabled)
         .user_agent(format!("XXSwitch/{}", env!("XXSWITCH_VERSION")))
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(300))
@@ -4769,6 +4826,7 @@ fn claude_models_value(models: Vec<Value>) -> Value {
 }
 
 async fn run_provider_connection_test(
+    global_proxy: bool,
     provider: &ProviderConfig,
     requested_model: Option<&str>,
 ) -> ProviderConnectionTestResult {
@@ -4797,7 +4855,7 @@ async fn run_provider_connection_test(
         return ProviderConnectionTestResult { ok: false, steps };
     };
 
-    let client = match reqwest::Client::builder()
+    let client = match http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
         .build()
@@ -5082,6 +5140,7 @@ async fn finish_latency_request(
 }
 
 async fn measure_codex_provider_latency(
+    global_proxy: bool,
     provider: &ProviderConfig,
     model: &str,
     prompt: &str,
@@ -5093,7 +5152,7 @@ async fn measure_codex_provider_latency(
     let token = custom_provider_token(provider)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "API Key 为空".to_string())?;
-    let client = reqwest::Client::builder()
+    let client = http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(60))
         .build()
@@ -5152,6 +5211,7 @@ async fn measure_codex_provider_latency(
 }
 
 async fn measure_claude_provider_latency(
+    global_proxy: bool,
     provider: &ClaudeProviderConfig,
     model: &str,
     prompt: &str,
@@ -5165,7 +5225,7 @@ async fn measure_claude_provider_latency(
     if api_key.is_empty() {
         return Err("API Key 为空".to_string());
     }
-    let client = reqwest::Client::builder()
+    let client = http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(60))
         .build()
@@ -5218,14 +5278,17 @@ fn latency_connection_status(result: Result<u64, String>) -> ConnectionStatus {
     }
 }
 
-async fn fetch_provider_models(provider: &ProviderConfig) -> Result<(Vec<String>, u64), String> {
+async fn fetch_provider_models(
+    global_proxy: bool,
+    provider: &ProviderConfig,
+) -> Result<(Vec<String>, u64), String> {
     let base_url = custom_provider_base_url(provider)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "Base URL 为空".to_string())?;
     let token = custom_provider_token(provider)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| "API Key 为空".to_string())?;
-    let client = reqwest::Client::builder()
+    let client = http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
         .build()
@@ -5342,9 +5405,10 @@ fn decode_claude_json_response(
 }
 
 async fn fetch_claude_provider_models(
+    global_proxy: bool,
     provider: &ClaudeProviderConfig,
 ) -> Result<(Vec<String>, u64), String> {
-    let client = reqwest::Client::builder()
+    let client = http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
         .build()
@@ -10782,19 +10846,21 @@ async fn proxy_claude_models(proxy_state: Arc<ProxyState>, headers: HeaderMap) -
     let mut upstream_success = false;
 
     for candidate in candidates {
-        let upstream_models =
-            match fetch_claude_provider_model_values(&upstream_client.client, &candidate.provider)
-                .await
-            {
-                Ok((models, _)) => {
-                    upstream_success = true;
-                    models
-                }
-                Err(err) => {
-                    last_error = format!("读取 {} 模型失败: {err}", candidate.provider.name);
-                    Vec::new()
-                }
-            };
+        let upstream_models = match fetch_claude_provider_model_values(
+            upstream_client.select(candidate.provider.proxy_mode, &router),
+            &candidate.provider,
+        )
+        .await
+        {
+            Ok((models, _)) => {
+                upstream_success = true;
+                models
+            }
+            Err(err) => {
+                last_error = format!("读取 {} 模型失败: {err}", candidate.provider.name);
+                Vec::new()
+            }
+        };
 
         for mut model in claude_route_model_values(&candidate.provider, &upstream_models) {
             if candidate.provider.fusion_enabled {
@@ -10915,7 +10981,7 @@ async fn proxy_claude_request(
         let upstream_path = claude_upstream_path(&path);
         let upstream_url = join_url(&candidate.base_url, &upstream_path) + &query;
         let mut request = upstream_client
-            .client
+            .select(candidate.provider.proxy_mode, &router)
             .request(reqwest_method.clone(), upstream_url)
             .body(forwarded.body);
 
@@ -11473,7 +11539,7 @@ async fn proxy_request_with_candidates(
             request_body.clone(),
         );
         let mut request = upstream_client
-            .client
+            .select(candidate.provider.proxy_mode, &router)
             .request(reqwest_method.clone(), &upstream_url)
             .body(forwarded.body);
 
@@ -11853,13 +11919,16 @@ fn stop_router(runtime: &RouterRuntime) {
 fn build_upstream_client(config: &RouterConfig) -> Result<UpstreamClient, String> {
     validate_router_timeouts(config)?;
     validate_router_slow_mode(config)?;
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
-        .read_timeout(Duration::from_secs(config.stream_idle_timeout_secs))
-        .build()
-        .map_err(|err| format!("无法创建上游 HTTP 客户端: {err}"))?;
+    let build = |enabled| {
+        http_client_builder(enabled)
+            .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
+            .read_timeout(Duration::from_secs(config.stream_idle_timeout_secs))
+            .build()
+            .map_err(|err| format!("无法创建上游 HTTP 客户端: {err}"))
+    };
     Ok(UpstreamClient {
-        client,
+        direct: build(false)?,
+        system: build(true)?,
         response_header_timeout_secs: config.response_header_timeout_secs,
     })
 }
@@ -12198,7 +12267,7 @@ async fn fetch_newapi_quota_per_unit(client: &reqwest::Client, endpoint: &str) -
         .or_else(|| number_at_path(&body, &["quota_per_unit"]))
 }
 
-async fn fetch_balance(provider: &ProviderConfig) -> BalanceStatus {
+async fn fetch_balance(global_proxy: bool, provider: &ProviderConfig) -> BalanceStatus {
     let config = normalize_balance_config(provider.balance_query.clone(), provider);
     let checked_at = now_epoch_seconds().ok();
 
@@ -12271,7 +12340,7 @@ async fn fetch_balance(provider: &ProviderConfig) -> BalanceStatus {
     }
 
     let url = join_url(&config.endpoint, &config.path);
-    let client = match reqwest::Client::builder()
+    let client = match http_client_builder(provider.proxy_mode.enabled(global_proxy))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(12))
         .build()
@@ -13440,7 +13509,11 @@ fn set_autostart_enabled(enabled: bool, app: tauri::AppHandle) -> Result<bool, S
 async fn update_model_capabilities(
     router_runtime: tauri::State<'_, RouterRuntime>,
 ) -> Result<AppState, String> {
-    let bytes = model_catalog::download(model_catalog::URL).await?;
+    let bytes = model_catalog::download(
+        model_catalog::URL,
+        load_state_file()?.router.system_proxy_enabled,
+    )
+    .await?;
     // No await while replacing the cache and regenerating client files.
     static UPDATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = UPDATE_LOCK.lock().map_err(|_| "模型能力更新锁不可用")?;
@@ -13621,6 +13694,9 @@ fn save_provider(
     if let Some(connection_test_model) = payload.connection_test_model {
         provider.connection_test_model = connection_test_model.trim().to_string();
     }
+    if let Some(mode) = payload.proxy_mode {
+        provider.proxy_mode = mode;
+    }
     if let Some(fusion_enabled) = payload.fusion_enabled {
         provider.fusion_enabled = fusion_enabled;
     }
@@ -13769,6 +13845,9 @@ fn save_claude_provider(
     }
     if let Some(connection_test_model) = payload.connection_test_model {
         provider.connection_test_model = connection_test_model.trim().to_string();
+    }
+    if let Some(mode) = payload.proxy_mode {
+        provider.proxy_mode = mode;
     }
     if let Some(fusion_enabled) = payload.fusion_enabled {
         provider.fusion_enabled = fusion_enabled;
@@ -13941,6 +14020,9 @@ fn preview_provider(
     }
 
     provider.config = toml_text_to_json(&payload.config_toml)?;
+    if let Some(mode) = payload.proxy_mode {
+        provider.proxy_mode = mode;
+    }
     if let Some(fusion_enabled) = payload.fusion_enabled {
         provider.fusion_enabled = fusion_enabled;
     }
@@ -13984,6 +14066,7 @@ fn new_codex_provider(id: String, name: String) -> Result<ProviderConfig, String
         name,
         status: ProviderStatus::Enabled,
         enabled: true,
+        proxy_mode: ProxyMode::Inherit,
         fusion_enabled: false,
         auto_disable_override: false,
         auto_disable_enabled: true,
@@ -14052,6 +14135,7 @@ fn new_claude_provider(id: String, name: String) -> Result<ClaudeProviderConfig,
         name,
         status: ProviderStatus::Enabled,
         enabled: true,
+        proxy_mode: ProxyMode::Inherit,
         fusion_enabled: false,
         auto_disable_override: false,
         auto_disable_enabled: true,
@@ -14124,6 +14208,7 @@ fn save_router_config(
     };
     let router = RouterConfig {
         enabled: payload.enabled,
+        system_proxy_enabled: payload.system_proxy_enabled,
         debug_mode: payload.debug_mode,
         force_disable_openai_auth: payload.force_disable_openai_auth,
         remote_compaction_enabled: payload.remote_compaction_enabled,
@@ -14556,12 +14641,16 @@ async fn load_provider_models(
         .cloned()
         .ok_or_else(|| "供应商不存在".to_string())?;
     let mut test_provider = provider.clone();
+    if let Some(mode) = payload.proxy_mode {
+        test_provider.proxy_mode = mode;
+    }
     apply_provider_connection_draft(
         &mut test_provider,
         payload.base_url.as_deref(),
         payload.api_key.as_deref(),
     )?;
-    let (models, _) = fetch_provider_models(&test_provider).await?;
+    let (models, _) =
+        fetch_provider_models(state.router.system_proxy_enabled, &test_provider).await?;
     Ok(ProviderModelsResponse { models })
 }
 
@@ -14577,12 +14666,16 @@ async fn load_claude_provider_models(
         .cloned()
         .ok_or_else(|| "Claude 供应商不存在".to_string())?;
     let mut test_provider = provider.clone();
+    if let Some(mode) = payload.proxy_mode {
+        test_provider.proxy_mode = mode;
+    }
     apply_claude_provider_connection_draft(
         &mut test_provider,
         payload.base_url.as_deref(),
         payload.api_key.as_deref(),
     )?;
-    let (models, _) = fetch_claude_provider_models(&test_provider).await?;
+    let (models, _) =
+        fetch_claude_provider_models(state.router.system_proxy_enabled, &test_provider).await?;
     Ok(ProviderModelsResponse { models })
 }
 
@@ -14599,6 +14692,9 @@ async fn query_provider_balance(
         .cloned()
         .ok_or_else(|| "供应商不存在".to_string())?;
     let mut test_provider = provider.clone();
+    if let Some(mode) = payload.proxy_mode {
+        test_provider.proxy_mode = mode;
+    }
     apply_provider_connection_draft(
         &mut test_provider,
         payload.base_url.as_deref(),
@@ -14608,7 +14704,7 @@ async fn query_provider_balance(
         test_provider.balance_query = merge_balance_config_draft(&test_provider, balance_query);
     }
 
-    let status = fetch_balance(&test_provider).await;
+    let status = fetch_balance(state.router.system_proxy_enabled, &test_provider).await;
     if let Some(provider) = state
         .providers
         .iter_mut()
@@ -14633,13 +14729,21 @@ async fn test_provider_connection(
         .cloned()
         .ok_or_else(|| "供应商不存在".to_string())?;
     let mut test_provider = provider.clone();
+    if let Some(mode) = payload.proxy_mode {
+        test_provider.proxy_mode = mode;
+    }
     apply_provider_connection_draft(
         &mut test_provider,
         payload.base_url.as_deref(),
         payload.api_key.as_deref(),
     )?;
 
-    let result = run_provider_connection_test(&test_provider, payload.test_model.as_deref()).await;
+    let result = run_provider_connection_test(
+        state.router.system_proxy_enabled,
+        &test_provider,
+        payload.test_model.as_deref(),
+    )
+    .await;
     if payload.base_url.is_none() && payload.api_key.is_none() {
         if let Some(provider) = state
             .providers
@@ -14667,13 +14771,21 @@ async fn test_provider_connection_state(
         .cloned()
         .ok_or_else(|| "供应商不存在".to_string())?;
     let mut test_provider = provider.clone();
+    if let Some(mode) = payload.proxy_mode {
+        test_provider.proxy_mode = mode;
+    }
     apply_provider_connection_draft(
         &mut test_provider,
         payload.base_url.as_deref(),
         payload.api_key.as_deref(),
     )?;
 
-    let result = run_provider_connection_test(&test_provider, payload.test_model.as_deref()).await;
+    let result = run_provider_connection_test(
+        state.router.system_proxy_enabled,
+        &test_provider,
+        payload.test_model.as_deref(),
+    )
+    .await;
     if let Some(provider) = state
         .providers
         .iter_mut()
@@ -14709,7 +14821,14 @@ async fn test_provider_latency_state(
                 .find(|provider| provider.id == payload.provider_id)
                 .cloned()
                 .ok_or_else(|| "供应商不存在".to_string())?;
-            measure_codex_provider_latency(&provider, model, prompt, payload.stream).await
+            measure_codex_provider_latency(
+                state.router.system_proxy_enabled,
+                &provider,
+                model,
+                prompt,
+                payload.stream,
+            )
+            .await
         }
         AgentClientKind::Claude => {
             let provider = state
@@ -14718,7 +14837,14 @@ async fn test_provider_latency_state(
                 .find(|provider| provider.id == payload.provider_id)
                 .cloned()
                 .ok_or_else(|| "Claude 供应商不存在".to_string())?;
-            measure_claude_provider_latency(&provider, model, prompt, payload.stream).await
+            measure_claude_provider_latency(
+                state.router.system_proxy_enabled,
+                &provider,
+                model,
+                prompt,
+                payload.stream,
+            )
+            .await
         }
         AgentClientKind::Pi => return Err("Pi 不支持供应商模型测速".to_string()),
     };
@@ -14932,12 +15058,38 @@ mod tests {
         assert!(!launched_from_autostart_args(["xxswitch"]));
     }
 
+    #[test]
+    fn provider_proxy_mode_overrides_the_router_default() {
+        let mut router = RouterConfig::default();
+        assert!(!router.system_proxy_enabled);
+        let clients = build_upstream_client(&router).unwrap();
+        for enabled in [false, true] {
+            router.system_proxy_enabled = enabled;
+            for (mode, expected) in [
+                (ProxyMode::Inherit, enabled),
+                (ProxyMode::System, true),
+                (ProxyMode::Direct, false),
+            ] {
+                let client = clients.select(mode, &router);
+                assert!(std::ptr::eq(
+                    client,
+                    if expected {
+                        &clients.system
+                    } else {
+                        &clients.direct
+                    }
+                ));
+            }
+        }
+    }
+
     fn test_provider_config(id: &str, status: ProviderStatus, enabled: bool) -> ProviderConfig {
         ProviderConfig {
             id: id.to_string(),
             name: id.to_string(),
             status,
             enabled,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -14974,6 +15126,7 @@ mod tests {
             name: id.to_string(),
             status,
             enabled,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -16452,6 +16605,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Anthropic".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -17089,6 +17243,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Provider A".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -17283,6 +17438,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Provider A".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -17426,6 +17582,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
                     name: "Provider A".to_string(),
                     status: ProviderStatus::Enabled,
                     enabled: true,
+                    proxy_mode: ProxyMode::Inherit,
                     fusion_enabled: false,
                     auto_disable_override: false,
                     auto_disable_enabled: true,
@@ -17464,6 +17621,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
                     name: "Provider B".to_string(),
                     status: ProviderStatus::Enabled,
                     enabled: true,
+                    proxy_mode: ProxyMode::Inherit,
                     fusion_enabled: false,
                     auto_disable_override: false,
                     auto_disable_enabled: true,
@@ -17543,6 +17701,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Provider B".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -17589,6 +17748,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Provider A".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -18750,6 +18910,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             name: "Anthropic".to_string(),
             status: ProviderStatus::Enabled,
             enabled: true,
+            proxy_mode: ProxyMode::Inherit,
             fusion_enabled: false,
             auto_disable_override: false,
             auto_disable_enabled: true,
@@ -18939,7 +19100,9 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",
             .enable_all()
             .build()
             .unwrap();
-        let bytes = runtime.block_on(model_catalog::download(url)).unwrap();
+        let bytes = runtime
+            .block_on(model_catalog::download(url, false))
+            .unwrap();
         let path = std::env::temp_dir()
             .join(format!("xxswitch-service-test-{}", std::process::id()))
             .join("capability-catalog.json");

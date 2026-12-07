@@ -139,6 +139,7 @@ export function installPreview() {
     ],
     router: {
       enabled: true,
+      system_proxy_enabled: false,
       debug_mode: true,
       force_disable_openai_auth: false,
       remote_compaction_enabled: false,
@@ -187,6 +188,7 @@ export function installPreview() {
   function makeDetails(summary: ProviderSummary): ProviderConfig {
     return {
       ...summary,
+      proxy_mode: "inherit",
       fusion_enabled: false,
       config: {
         model_providers: {
@@ -211,6 +213,7 @@ export function installPreview() {
   for (const summary of state.claude_providers)
     claudeDetails.set(summary.id, {
       ...summary,
+      proxy_mode: "inherit",
       fusion_enabled: false,
       api_key: "sk-preview-not-a-real-key",
       connection_test_model: claudeModels[0],
@@ -763,6 +766,7 @@ export function installPreview() {
           state.claude_providers.push(item);
           claudeDetails.set(item.id, {
             ...item,
+            proxy_mode: "inherit",
             fusion_enabled: false,
             api_key: "",
             connection_test_model: "",

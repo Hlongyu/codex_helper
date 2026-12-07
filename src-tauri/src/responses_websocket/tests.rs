@@ -168,7 +168,8 @@ impl Fixture {
             .await;
         let proxy = Arc::new(ProxyState {
             upstream: RwLock::new(UpstreamClient {
-                client: reqwest::Client::builder().no_proxy().build().unwrap(),
+                system: reqwest::Client::new(),
+                direct: reqwest::Client::builder().no_proxy().build().unwrap(),
                 response_header_timeout_secs: 2,
             }),
         });

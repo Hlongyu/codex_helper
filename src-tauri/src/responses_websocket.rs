@@ -31,16 +31,13 @@ pub(super) async fn measure_provider(
         token,
         route_order: 1,
     };
-    let client = UpstreamClient {
-        client,
-        response_header_timeout_secs: 60,
-    };
     body.as_object_mut().unwrap().remove("stream");
     body["type"] = json!("response.create");
     let request = gpt6_compatible_request_body(body.to_string().as_bytes(), "responses");
     tokio::time::timeout(Duration::from_secs(60), async {
         let (mut socket, _) = connect(
             &client,
+            60,
             &candidate,
             &HeaderMap::new(),
             None,
@@ -283,7 +280,8 @@ fn upstream_http_url(base_url: &str, query: Option<&str>) -> Result<String, Stri
 // reqwest performs HTTP CONNECT/TLS and retains the app's system-proxy behavior.
 // tungstenite owns framing only after the HTTP upgrade has been validated.
 async fn connect(
-    client: &UpstreamClient,
+    client: &reqwest::Client,
+    response_header_timeout_secs: u64,
     candidate: &UpstreamCandidate,
     headers: &HeaderMap,
     query: Option<&str>,
@@ -291,7 +289,7 @@ async fn connect(
 ) -> Result<(UpstreamSocket, HeaderMap), (Option<u16>, String)> {
     let url = upstream_http_url(&candidate.base_url, query).map_err(|error| (None, error))?;
     let key = generate_key();
-    let mut request = client.client.get(url).version(reqwest::Version::HTTP_11);
+    let mut request = client.get(url).version(reqwest::Version::HTTP_11);
     for (name, value) in headers {
         if forward_header(name, headers) {
             request = request.header(name, value);
@@ -305,7 +303,7 @@ async fn connect(
             .header(UPGRADE, "websocket")
             .header("sec-websocket-version", "13")
             .header("sec-websocket-key", &key),
-        client.response_header_timeout_secs,
+        response_header_timeout_secs,
     )
     .await
     .map_err(|error| (None, error))?;
@@ -463,7 +461,8 @@ async fn session(
         call.guard.pending.as_mut().unwrap().upstream_started_ms =
             Some(timing.start.elapsed().as_millis() as u64);
         match connect(
-            &client,
+            client.select(candidate.provider.proxy_mode, &router),
+            client.response_header_timeout_secs,
             candidate,
             &headers,
             uri.query(),
@@ -779,7 +778,10 @@ async fn native_session(
                     let current = upstream_candidates().ok();
                     let allowed = current.as_ref().is_some_and(|(config, candidates)| config.websockets_enabled
                         && bearer_token(&headers) == Some(config.local_token.trim())
-                        && candidates.iter().any(|next| next.provider.id == candidate.provider.id && eligible(next, &event)));
+                        && candidates.iter().any(|next| next.provider.id == candidate.provider.id
+                            && next.provider.proxy_mode.enabled(config.system_proxy_enabled)
+                                == candidate.provider.proxy_mode.enabled(router.system_proxy_enabled)
+                            && eligible(next, &event)));
                     let error = if !allowed || !eligible(&candidate, &event) { Some("当前连接的供应商不可用于该模型，请重新连接") }
                         else if calls.values().map(|lane| lane.len()).sum::<usize>() >= MAX_STREAMS { Some("待完成响应数量超过限制") } else { None };
                     if let Some(error) = error {
