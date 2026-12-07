@@ -50,7 +50,7 @@ export function updateCatalog(current, upstream, version, models = []) {
   for (const model of selected) rows.set(model, imported.get(model));
   const result = { ...current, version, openai: [...rows.values()] };
   const ids = new Set();
-  for (const row of [...result.openai, ...result.deepseek, result.default]) {
+  for (const row of [...result.openai, ...result.deepseek, ...(result.qwen ?? []), result.default]) {
     const key = row.slug.toLowerCase();
     if (ids.has(key)) throw new Error(`Duplicate catalog model: ${row.slug}`);
     ids.add(key);

@@ -13,6 +13,8 @@ pub struct Catalog {
     pub version: String,
     pub openai: Vec<Value>,
     pub deepseek: Vec<Value>,
+    #[serde(default)]
+    pub qwen: Vec<Value>,
     pub default: Value,
 }
 
@@ -31,9 +33,7 @@ impl Catalog {
         }
         let mut ids = BTreeSet::new();
         for row in catalog
-            .openai
-            .iter()
-            .chain(&catalog.deepseek)
+            .model_rows()
             .chain(std::iter::once(&catalog.default))
         {
             let slug = row["slug"]
@@ -65,12 +65,16 @@ impl Catalog {
         Ok(catalog)
     }
 
+    fn model_rows(&self) -> impl Iterator<Item = &Value> {
+        self.openai.iter().chain(&self.deepseek).chain(&self.qwen)
+    }
+
     pub fn rows(&self) -> Vec<Value> {
-        self.openai.iter().chain(&self.deepseek).cloned().collect()
+        self.model_rows().cloned().collect()
     }
 
     pub fn select(&self, model: &str) -> Value {
-        let matched = self.openai.iter().chain(&self.deepseek).find(|r| {
+        let matched = self.model_rows().find(|r| {
             r["slug"]
                 .as_str()
                 .is_some_and(|s| s.eq_ignore_ascii_case(model))
@@ -157,6 +161,21 @@ mod tests {
             catalog.default["base_instructions"]
         );
     }
+    #[test]
+    fn selects_qwen_and_accepts_older_catalogs() {
+        let catalog = bundled();
+        let row = catalog.select("qwen4-35b-a3b");
+        assert_eq!(row["context_window"], 1_000_000);
+        assert_eq!(row["default_reasoning_level"], "high");
+        assert_eq!(row["input_modalities"], json!(["text", "image"]));
+        let mut old = serde_json::to_value(catalog).unwrap();
+        old.as_object_mut().unwrap().remove("qwen");
+        assert!(Catalog::parse(&serde_json::to_vec(&old).unwrap())
+            .unwrap()
+            .qwen
+            .is_empty());
+    }
+
     #[test]
     fn invalid_updates_do_not_replace_cache() {
         let dir = std::env::temp_dir().join(format!("xxswitch-catalog-{}", std::process::id()));
