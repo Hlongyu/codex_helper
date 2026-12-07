@@ -26,8 +26,10 @@
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+}
+.tray-brand-mark img {
+  width: 30px;
+  height: 30px;
 }
 .tray-brand {
   display: grid;

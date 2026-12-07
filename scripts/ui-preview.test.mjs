@@ -350,6 +350,81 @@ test("Usage model labels hide only managed route prefixes and retain provider co
   }
 });
 
+test("Route result labels shorten recorded model mappings without losing route outcomes", async () => {
+  const source = await readFile(
+    new URL("../src/modelLabels.ts", import.meta.url),
+    "utf8",
+  );
+  const compiled = await transformWithEsbuild(source, "modelLabels.ts", {
+    loader: "ts",
+    format: "esm",
+  });
+  const { routeResultLabel } = await import(
+    `data:text/javascript;base64,${Buffer.from(compiled.code).toString("base64")}`
+  );
+  const key = Buffer.from("provider-with-a-long-id-".repeat(3)).toString("hex");
+  const model = `xxswitch-${key}/gpt-6.1-sol`;
+  const log = {
+    model,
+    upstream_model: "gpt-6.1-sol",
+    provider_name: "Sansi（历史名称）",
+    route_result: `直连 · ${model} → gpt-6.1-sol`,
+  };
+  const original = structuredClone(log);
+  assert.equal(
+    routeResultLabel(log),
+    "直连 · gpt-6.1-sol（Sansi（历史名称））",
+  );
+  assert.deepEqual(
+    log,
+    original,
+    "raw log identity remains intact for exports and diagnostics",
+  );
+  assert.equal(
+    routeResultLabel({
+      ...log,
+      upstream_model: "upstream/model",
+      route_result: `切换 2 次 · ${model} → upstream/model`,
+    }),
+    "切换 2 次 · gpt-6.1-sol → upstream/model（Sansi（历史名称））",
+  );
+  const claude = `xxswitch-claude-${key}--claude-sonnet`;
+  assert.equal(
+    routeResultLabel({
+      ...log,
+      model: claude,
+      upstream_model: "claude-sonnet",
+      route_result: `未完成 · ${claude} → claude-sonnet`,
+    }),
+    "未完成 · claude-sonnet（Sansi（历史名称））",
+  );
+  for (const result of [
+    "直连",
+    "失败 · 连接上游",
+    "已取消 · 等待响应",
+    `附注：${model}`,
+  ]) {
+    assert.equal(routeResultLabel({ ...log, route_result: result }), result);
+  }
+  assert.equal(
+    routeResultLabel({ ...log, upstream_model: null }),
+    log.route_result,
+  );
+  assert.equal(
+    routeResultLabel({
+      ...log,
+      model: "vendor/model",
+      upstream_model: "mapped-model",
+      route_result: "切换 1 次 · vendor/model → mapped-model",
+    }),
+    "切换 1 次 · vendor/model → mapped-model",
+  );
+  assert.equal(
+    routeResultLabel({ ...log, provider_name: "" }),
+    "直连 · gpt-6.1-sol",
+  );
+});
+
 test("Tray updates refresh clean router drafts and preserve unsaved edits", async () => {
   const source = await readFile(
     new URL("../src/trayState.ts", import.meta.url),

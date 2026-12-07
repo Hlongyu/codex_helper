@@ -372,6 +372,11 @@ export function installPreview() {
       log.model = longModels[index % longModels.length];
       log.provider_id = provider.id;
       log.provider_name = provider.name;
+      log.upstream_model = log.model.startsWith("xxswitch-")
+        ? log.model.slice(log.model.indexOf("/") + 1)
+        : log.model;
+      log.upstream_chain = [provider.name];
+      log.route_result = `${log.route_attempts > 1 ? "切换 1 次" : "直连"} · ${log.model} → ${log.upstream_model}`;
     });
   }
   if (
