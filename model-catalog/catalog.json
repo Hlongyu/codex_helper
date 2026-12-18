@@ -2064,6 +2064,10 @@
         {
           "effort": "ultra",
           "description": "Maximum reasoning with automatic task delegation"
+        },
+        {
+          "effort": "persistent",
+          "description": "Keep working on long-running tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -2574,5 +2578,5 @@
     }
   ],
   "schema_version": 1,
-  "version": "2026-12-12.1"
+  "version": "2026-12-18.1"
 }
